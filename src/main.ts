@@ -2,7 +2,16 @@ import './style.css';
 import { RaceEngine, HudSnapshot } from './game/RaceEngine';
 import { MultiplayerClient } from './net/MultiplayerClient';
 import { buildMinimapPath, escapeHtml, renderHudHtml } from './ui/HUD';
-import { CarTuning, DEFAULT_TUNING, LIVERIES, RoomSnapshot, TUNING_PRESETS } from '../shared/protocol';
+import {
+  CarTuning,
+  DEFAULT_TRACK_ID,
+  DEFAULT_TUNING,
+  LIVERIES,
+  RoomSnapshot,
+  TRACKS,
+  TrackId,
+  TUNING_PRESETS,
+} from '../shared/protocol';
 
 const uiRoot = document.getElementById('ui-root')!;
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -13,6 +22,8 @@ let screen: ScreenMode = 'menu';
 // Load saved player preferences
 const savedName = localStorage.getItem('solaris_r4_name') || 'DRIVER';
 const savedLivery = localStorage.getItem('solaris_r4_livery') || 'solaris';
+const savedTrack = localStorage.getItem('solaris_r4_track') as TrackId | null;
+let selectedTrackId: TrackId = savedTrack && TRACKS.some((t) => t.id === savedTrack) ? savedTrack : DEFAULT_TRACK_ID;
 let playerName = savedName;
 let playerLiveryId = LIVERIES.some((l) => l.id === savedLivery) ? savedLivery : 'solaris';
 let joinCode = new URLSearchParams(location.search).get('room')?.toUpperCase() || '';
@@ -159,12 +170,14 @@ const mp = new MultiplayerClient({
   },
   onRoomSnapshot: (room) => {
     currentRoom = room;
+    if (room.settings.trackId && room.settings.trackId !== engine.track.id) {
+      applyTrackSelection(room.settings.trackId, false);
+    }
     if (screen !== 'race') {
       screen = 'lobby';
       engine.syncLobbyCars(room.players);
       render();
     } else {
-      // Refresh player finish overlay if needed
       engine.syncLobbyCars(room.players);
     }
   },
@@ -172,6 +185,9 @@ const mp = new MultiplayerClient({
     if (!currentRoom) return;
     tuningOpen = false;
     renderTuningPanel();
+    if (settings.trackId && settings.trackId !== engine.track.id) {
+      applyTrackSelection(settings.trackId, false);
+    }
     isOnlineRace = true;
     screen = 'race';
     resetHudMount();
@@ -207,11 +223,31 @@ const engine = new RaceEngine(canvas, {
       mp.send({ type: 'finish', finishTimeMs, bestLapMs });
     }
   },
-});
+}, selectedTrackId);
 
 engine.setPlayerProfile('LOCAL', playerName, playerLiveryId);
 engine.setTuning(carTuning);
-const minimap = buildMinimapPath(engine.track);
+let minimap = buildMinimapPath(engine.track);
+
+function applyTrackSelection(trackId: TrackId, persist = true): void {
+  selectedTrackId = trackId;
+  if (persist) localStorage.setItem('solaris_r4_track', trackId);
+  if (engine.setTrack(trackId)) {
+    minimap = buildMinimapPath(engine.track);
+  }
+}
+
+function renderTrackCardsHtml(activeId: TrackId, disabled = false): string {
+  return TRACKS.map(
+    (t) => `
+    <button class="track-card ${t.id === activeId ? 'is-active' : ''}" data-track="${t.id}" style="--tc-accent:${t.accentHex}" ${disabled ? 'disabled' : ''}>
+      <span class="track-card-bar"></span>
+      <span class="track-card-code">${t.code} • ${t.tag}</span>
+      <div class="track-card-name">${t.name}</div>
+      <div class="track-card-meta">${t.lengthLabel}</div>
+    </button>`
+  ).join('');
+}
 
 function savePrefs(): void {
   localStorage.setItem('solaris_r4_name', playerName);
@@ -220,6 +256,7 @@ function savePrefs(): void {
 
 function render(): void {
   if (screen === 'menu') {
+    const activeMeta = TRACKS.find((t) => t.id === selectedTrackId) ?? TRACKS[0];
     const liveryBtns = LIVERIES.map(
       (l) => `
       <button class="livery-btn ${l.id === playerLiveryId ? 'is-active' : ''}" data-livery="${l.id}">
@@ -231,10 +268,10 @@ function render(): void {
     uiRoot.innerHTML = `
       <div class="menu-screen">
         <div class="brand-block">
-          <div class="eyebrow">COASTAL GRAND PRIX • MULTIPLAYER</div>
+          <div class="eyebrow">GRAND PRIX • 3 CIRCUITS • MULTIPLAYER</div>
           <h1 class="brand-title">SOLARIS <span>R4</span></h1>
           <p class="brand-sub">
-            แข่งรถชายฝั่งแสงเย็น 60fps สไตล์ Ridge Racer Type 4 — ดริฟต์นุ่มไหลลื่นพร้อม Exit Surge และสร้างห้องชวนเพื่อนเล่นออนไลน์ได้ทันที
+            แข่งรถสไตล์ Ridge Racer Type 4 — ดริฟต์นุ่มไหลลื่นพร้อม 3 สนาม (ชายฝั่งแสงเย็น, ทางด่วนกลางคืนนีออน, หุบเขาแดงยามค่ำ) เล่นออนไลน์กับเพื่อนได้ทันที
           </p>
         </div>
 
@@ -243,7 +280,10 @@ function render(): void {
             <label class="field-label" for="inp-name">ชื่อนักขับ / DRIVER NAME</label>
             <input id="inp-name" class="text-input" maxlength="14" value="${escapeHtml(playerName)}" placeholder="DRIVER" />
 
-            <div class="field-label" style="margin-top:14px;">สีรถและทีม / TEAM LIVERY</div>
+            <div class="field-label" style="margin-top:12px;">เลือกสนาม / CIRCUIT</div>
+            <div class="track-selector">${renderTrackCardsHtml(selectedTrackId)}</div>
+
+            <div class="field-label">สีรถและทีม / TEAM LIVERY</div>
             <div class="livery-strip">${liveryBtns}</div>
 
             <button class="btn-primary" id="btn-solo">ขับคนเดียวทันที / SOLO PRACTICE</button>
@@ -262,9 +302,9 @@ function render(): void {
           </div>
 
           <div class="track-badge-card">
-            <div class="eyebrow" style="margin-bottom:2px;">CIRCUIT 01</div>
-            <div class="track-badge-title">SOLSTICE BAY</div>
-            <div class="track-badge-meta">${Math.round(engine.track.totalLength)}m • Golden Hour Coastal Loop</div>
+            <div class="eyebrow" style="margin-bottom:2px;color:${activeMeta.accentHex}">CIRCUIT ${activeMeta.code} • ${activeMeta.tag}</div>
+            <div class="track-badge-title">${activeMeta.name}</div>
+            <div class="track-badge-meta">${Math.round(engine.track.totalLength)}m • ${activeMeta.mood}</div>
             <div class="track-badge-meta" style="margin-top:6px;color:#ffd978;">W/A/S/D ขับ • SPACE ดริฟต์ • C กล้อง • T จูนรถ</div>
           </div>
         </div>
@@ -279,6 +319,8 @@ function render(): void {
     const me = currentRoom.players.find((p) => p.id === mp.playerId);
     const isHost = Boolean(me?.isHost);
     const isReady = Boolean(me?.ready);
+    const roomTrackId = currentRoom.settings.trackId || DEFAULT_TRACK_ID;
+    const roomMeta = TRACKS.find((t) => t.id === roomTrackId) ?? TRACKS[0];
 
     const liveryBtns = LIVERIES.map(
       (l) => `
@@ -311,7 +353,7 @@ function render(): void {
     uiRoot.innerHTML = `
       <div class="menu-screen">
         <div class="brand-block">
-          <div class="eyebrow">ONLINE PADDOCK • SOLSTICE BAY</div>
+          <div class="eyebrow">ONLINE PADDOCK • ${roomMeta.name}</div>
           <h1 class="brand-title">ROOM <span>${currentRoom.code}</span></h1>
         </div>
 
@@ -327,6 +369,9 @@ function render(): void {
 
             <div class="field-label">นักขับในห้อง (${currentRoom.players.length}/8)</div>
             <div class="player-list">${playerRows}</div>
+
+            <div class="field-label">สนามแข่ง / CIRCUIT ${isHost ? '(HOST เลือกได้)' : ''}</div>
+            <div class="track-selector">${renderTrackCardsHtml(roomTrackId, !isHost)}</div>
 
             <div class="field-label">เปลี่ยนสีรถ</div>
             <div class="livery-strip">${liveryBtns}</div>
@@ -355,8 +400,8 @@ function render(): void {
           </div>
 
           <div class="track-badge-card">
-            <div class="eyebrow" style="margin-bottom:2px;">วิธีชวนเพื่อน</div>
-            <div class="track-badge-meta">กด “คัดลอกลิงก์ชวนเพื่อน” หรือส่งรหัส <strong>${currentRoom.code}</strong> ให้เพื่อนกรอกเข้าห้องได้เลย</div>
+            <div class="eyebrow" style="margin-bottom:2px;color:${roomMeta.accentHex}">${roomMeta.name}</div>
+            <div class="track-badge-meta">${roomMeta.mood} • กด “คัดลอกลิงก์ชวนเพื่อน” หรือส่งรหัส <strong>${currentRoom.code}</strong> ให้เพื่อนกรอกเข้าห้องได้เลย</div>
           </div>
         </div>
       </div>
@@ -379,6 +424,14 @@ function bindMenuEvents(): void {
   inpCode.addEventListener('input', () => {
     joinCode = inpCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     inpCode.value = joinCode;
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-track]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tid = btn.dataset.track as TrackId;
+      applyTrackSelection(tid, true);
+      render();
+    });
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-livery]').forEach((btn) => {
@@ -450,6 +503,14 @@ function bindLobbyEvents(): void {
     }, 2000);
   });
 
+  document.querySelectorAll<HTMLButtonElement>('[data-track]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tid = btn.dataset.track as TrackId;
+      applyTrackSelection(tid, true);
+      render();
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>('[data-livery]').forEach((btn) => {
     btn.addEventListener('click', () => {
       playerLiveryId = btn.dataset.livery || 'solaris';
@@ -457,6 +518,14 @@ function bindLobbyEvents(): void {
       engine.setPlayerProfile(mp.playerId, playerName, playerLiveryId);
       mp.send({ type: 'update_profile', liveryId: playerLiveryId });
       render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-track]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tid = btn.dataset.track as TrackId;
+      applyTrackSelection(tid, true);
+      mp.send({ type: 'update_settings', settings: { trackId: tid } });
     });
   });
 
@@ -515,7 +584,7 @@ function renderRaceHud(snap: HudSnapshot): void {
     lastHudMode = '';
     lastCountdownText = '';
     lastFinishKey = '';
-    uiRoot.innerHTML = renderHudHtml(snap, minimap, engine.sound.isMuted())
+    uiRoot.innerHTML = renderHudHtml(snap, minimap, engine.sound.isMuted(), engine.track.name)
       .replace('class="hud-layer"', 'class="hud-layer" id="hud-root"');
     bindHudStaticButtons();
     bindTouchControls();
@@ -644,7 +713,7 @@ function renderRaceHud(snap: HudSnapshot): void {
     lastFinishKey = finishKey;
     q('.finish-overlay')?.remove();
     const tmpWrap = document.createElement('div');
-    tmpWrap.innerHTML = renderHudHtml(snap, minimap, engine.sound.isMuted());
+    tmpWrap.innerHTML = renderHudHtml(snap, minimap, engine.sound.isMuted(), engine.track.name);
     const fin = tmpWrap.querySelector('.finish-overlay');
     if (fin && rootEl) {
       rootEl.appendChild(fin);

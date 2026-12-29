@@ -7,9 +7,11 @@ import { CarInput, CarPhysics, computeAiInput, wrapAngle } from '../physics/CarP
 import { SoundEngine } from '../audio/SoundEngine';
 import {
   CarTuning,
+  DEFAULT_TRACK_ID,
   LIVERIES,
   RacerStatePacket,
   StandingEntry,
+  TrackId,
 } from '../../shared/protocol';
 
 export interface RemoteRacer {
@@ -100,13 +102,16 @@ const AI_ROSTER = [
 ];
 
 export class RaceEngine {
-  public readonly track: TrackData;
+  public track: TrackData;
   public readonly sound = new SoundEngine();
 
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private builtTrack: BuiltTrack;
+  private hemiLight: THREE.HemisphereLight;
+  private sunLight: THREE.DirectionalLight;
+  private fillLight: THREE.DirectionalLight;
   private effects: EffectsManager;
 
   private playerCar: CarPhysics;
@@ -147,9 +152,9 @@ export class RaceEngine {
   private tmpVec = new THREE.Vector3();
   private tmpVec2 = new THREE.Vector3();
 
-  constructor(canvas: HTMLCanvasElement, callbacks: RaceCallbacks) {
+  constructor(canvas: HTMLCanvasElement, callbacks: RaceCallbacks, initialTrackId: TrackId = DEFAULT_TRACK_ID) {
     this.callbacks = callbacks;
-    this.track = new TrackData();
+    this.track = new TrackData(initialTrackId);
 
     // Renderer tuned for razor-sharp 60fps modern low-poly R4 look
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -158,39 +163,36 @@ export class RaceEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xf4b684, 0.00072);
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 3200);
 
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 3000);
-
-    // Coastal track + golden hour sky & ocean
+    // Track scene + dynamic lighting rig
     this.builtTrack = buildCoastalTrack(this.track);
     this.scene.add(this.builtTrack.group);
 
-    // Golden-hour luxury lighting rig
-    const hemi = new THREE.HemisphereLight(0xffdfb0, 0x364a6e, 0.95);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xffdfb0, 0x364a6e, 0.95);
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xffd092, 2.35);
-    sun.position.copy(this.builtTrack.sunDirection).multiplyScalar(320).add(new THREE.Vector3(180, 60, 0));
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 20;
-    sun.shadow.camera.far = 900;
+    this.sunLight = new THREE.DirectionalLight(0xffd092, 2.35);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 900;
     const d = 220;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
-    this.scene.add(sun);
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
 
-    const fill = new THREE.DirectionalLight(0x88b0e0, 0.52);
-    fill.position.set(-200, 140, 220);
-    this.scene.add(fill);
+    this.fillLight = new THREE.DirectionalLight(0x88b0e0, 0.52);
+    this.fillLight.position.set(-200, 140, 220);
+    this.scene.add(this.fillLight);
+
+    this.applyTrackLighting();
 
     // Pooled VFX
     this.effects = new EffectsManager();
@@ -257,6 +259,44 @@ export class RaceEngine {
   public toggleCamera(): 'chase' | 'hood' {
     this.cameraMode = this.cameraMode === 'chase' ? 'hood' : 'chase';
     return this.cameraMode;
+  }
+
+  private applyTrackLighting(): void {
+    const l = this.builtTrack.lighting;
+    this.scene.fog = new THREE.FogExp2(l.fogColor, l.fogDensity);
+    this.hemiLight.color.setHex(l.hemiSky);
+    this.hemiLight.groundColor.setHex(l.hemiGround);
+    this.hemiLight.intensity = l.hemiIntensity;
+    this.sunLight.color.setHex(l.sunColor);
+    this.sunLight.intensity = l.sunIntensity;
+    this.sunLight.position.copy(this.builtTrack.sunDirection).multiplyScalar(320).add(new THREE.Vector3(180, 60, 0));
+    this.fillLight.color.setHex(l.fillColor);
+    this.fillLight.intensity = l.fillIntensity;
+    this.renderer.toneMappingExposure = l.exposure;
+  }
+
+  public setTrack(trackId: TrackId): boolean {
+    if (this.track.id === trackId) return false;
+    const prevTuning = { ...this.playerCar.tuning };
+    this.scene.remove(this.builtTrack.group);
+    this.track = new TrackData(trackId);
+    this.builtTrack = buildCoastalTrack(this.track);
+    this.scene.add(this.builtTrack.group);
+    this.applyTrackLighting();
+
+    this.playerCar = new CarPhysics(this.track);
+    this.playerCar.setTuning(prevTuning);
+    this.playerCar.spawnAtGrid(0, 99);
+    this.playerCar.speed = 46;
+    this.syncBuiltCar(this.playerBuilt, this.playerCar);
+
+    if (this.mode === 'attract') {
+      this.spawnAiRivals(3, 99, 2);
+    } else {
+      this.clearAiRivals();
+    }
+    this.snapCameraToPlayer();
+    return true;
   }
 
   public setTuning(tuning: CarTuning): void {

@@ -23,6 +23,7 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+const VALID_TRACKS = new Set(['solstice_bay', 'harbor_night', 'canyon_dusk']);
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const rooms = new Map();
 let nextClientSeq = 1;
@@ -179,6 +180,7 @@ wss.on('connection', (ws) => {
         settings: {
           laps: 3,
           aiRivals: true,
+          trackId: 'solstice_bay',
         },
         players: new Map(),
       };
@@ -252,6 +254,9 @@ wss.on('connection', (ws) => {
         }
         if (typeof msg.settings.aiRivals === 'boolean') {
           room.settings.aiRivals = msg.settings.aiRivals;
+        }
+        if (typeof msg.settings.trackId === 'string' && VALID_TRACKS.has(msg.settings.trackId)) {
+          room.settings.trackId = msg.settings.trackId;
         }
       }
       broadcastRoom(room);

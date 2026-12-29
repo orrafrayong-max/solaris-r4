@@ -53,7 +53,8 @@ export function buildMinimapPath(track: TrackData): { pathD: string; mapX: (x: n
 export function renderHudHtml(
   snap: HudSnapshot,
   minimap: { pathD: string; mapX: (x: number) => number; mapZ: (z: number) => number },
-  muted: boolean
+  muted: boolean,
+  trackName = 'SOLSTICE BAY'
 ): string {
   const tachPct = Math.round(snap.rpm * 100);
   const chargePct = Math.round(snap.driftCharge * 100);
@@ -111,7 +112,7 @@ export function renderHudHtml(
       ? `
       <div class="finish-overlay">
         <div class="finish-card">
-          <div class="eyebrow">SOLSTICE BAY • RACE COMPLETE</div>
+          <div class="eyebrow">${escapeHtml(trackName)} • RACE COMPLETE</div>
           <div class="finish-rank">${snap.position}<span>${ordinal(snap.position)}</span></div>
           <div class="result-table">
             <div class="result-header">

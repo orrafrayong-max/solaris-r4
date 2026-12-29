@@ -176,9 +176,58 @@ export interface LobbyPlayer {
   connected: boolean;
 }
 
+export type TrackId = 'solstice_bay' | 'harbor_night' | 'canyon_dusk';
+
+export interface TrackMeta {
+  id: TrackId;
+  code: string;
+  name: string;
+  location: string;
+  mood: string;
+  lengthLabel: string;
+  accentHex: string;
+  tag: string;
+}
+
+export const TRACKS: TrackMeta[] = [
+  {
+    id: 'solstice_bay',
+    code: '01',
+    name: 'SOLSTICE BAY',
+    location: 'AZURE COAST',
+    mood: 'Golden Hour Coastal Loop',
+    lengthLabel: '2.1 KM',
+    accentHex: '#f4b41a',
+    tag: 'BALANCED',
+  },
+  {
+    id: 'harbor_night',
+    code: '02',
+    name: 'HARBOR NIGHT',
+    location: 'METROPOLIS BAY',
+    mood: 'Midnight Neon Expressway',
+    lengthLabel: '2.4 KM',
+    accentHex: '#38c8ff',
+    tag: 'HIGH SPEED',
+  },
+  {
+    id: 'canyon_dusk',
+    code: '03',
+    name: 'CANYON DUSK',
+    location: 'VERMILION GORGE',
+    mood: 'Twilight Red-Rock Touge',
+    lengthLabel: '2.0 KM',
+    accentHex: '#f06442',
+    tag: 'DRIFT PASS',
+  },
+];
+
+export const DEFAULT_TRACK_ID: TrackId = 'solstice_bay';
+
 export interface RoomSettings {
   laps: number;
   aiRivals: boolean;
+  trackId: TrackId;
 }
 
 export interface RacerStatePacket {
